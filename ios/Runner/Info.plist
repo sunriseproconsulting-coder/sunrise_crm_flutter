@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>Sunrise CRM</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Sunrise CRM</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(FLUTTER_BUILD_NAME)</string>
+	<key>CFBundleSignature</key>
+	<string>????</string>
+	<key>CFBundleVersion</key>
+	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>UILaunchStoryboardName</key>
+	<string>LaunchScreen</string>
+	<key>UIMainStoryboardFile</key>
+	<string>Main</string>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
+	<key>UIApplicationSupportsIndirectInputEvents</key>
+	<true/>
+
+	<!-- Background Modes -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+		<string>remote-notification</string>
+		<string>location</string>
+	</array>
+
+	<!-- Location Permissions (for Attendance GPS check-in) -->
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Sunrise CRM needs your location to record attendance check-in/check-out and for site visit tracking.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Sunrise CRM needs your location to record attendance check-in/check-out and for site visit tracking.</string>
+	<key>NSLocationAlwaysUsageDescription</key>
+	<string>Sunrise CRM needs your location to record attendance check-in/check-out and for site visit tracking.</string>
+
+	<!-- Camera Permission (for Site Visit Photos) -->
+	<key>NSCameraUsageDescription</key>
+	<string>Sunrise CRM needs camera access to capture photos during site visits and for uploading profile pictures.</string>
+
+	<!-- Photo Library Permissions (for Image Picker) -->
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Sunrise CRM needs access to your photo library to select images for site visits and profile pictures.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Sunrise CRM needs permission to save photos to your library.</string>
+
+	<!-- Face ID / Biometric Authentication -->
+	<key>NSFaceIDUsageDescription</key>
+	<string>Sunrise CRM uses Face ID for secure and quick login authentication.</string>
+
+	<!-- Microphone (optional, for future video features) -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Sunrise CRM may need microphone access for video recording during site visits.</string>
+
+	<!-- Contacts (optional, for future contact sync) -->
+	<key>NSContactsUsageDescription</key>
+	<string>Sunrise CRM can access contacts to quickly add leads from your address book.</string>
+
+	<!-- App Transport Security (allow HTTP for local development) -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<false/>
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>localhost</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+				<key>NSIncludesSubdomains</key>
+				<true/>
+			</dict>
+		</dict>
+	</dict>
+
+	<!-- URL Schemes (for deep linking) -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>com.sunrisepro.crm</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>sunrisecrm</string>
+			</array>
+		</dict>
+	</array>
+
+	<!-- Associated Domains (for Universal Links - add your domain) -->
+	<!-- Uncomment when you have an apple-app-site-association file on your server
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:sunrisepro.in</string>
+	</array>
+	-->
+
+	<!-- Queried URL Schemes (for url_launcher) -->
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>tel</string>
+		<string>telprompt</string>
+		<string>mailto</string>
+		<string>sms</string>
+		<string>whatsapp</string>
+		<string>https</string>
+		<string>http</string>
+	</array>
+
+	<!-- iTunes File Sharing (for export functionality) -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+</dict>
+</plist>

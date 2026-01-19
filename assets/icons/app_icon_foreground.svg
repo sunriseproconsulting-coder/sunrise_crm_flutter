@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Transparent Background for Adaptive Icon Foreground -->
+  <!-- CRM Text - Centered with safe zone padding -->
+  <text
+    x="512"
+    y="560"
+    font-family="Arial, Helvetica, sans-serif"
+    font-size="280"
+    font-weight="bold"
+    fill="white"
+    text-anchor="middle"
+    dominant-baseline="middle">CRM</text>
+</svg>

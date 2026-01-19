@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Orange Background -->
+  <rect width="1024" height="1024" fill="#F97316" rx="180" ry="180"/>
+
+  <!-- CRM Text -->
+  <text
+    x="512"
+    y="560"
+    font-family="Arial, Helvetica, sans-serif"
+    font-size="320"
+    font-weight="bold"
+    fill="white"
+    text-anchor="middle"
+    dominant-baseline="middle">CRM</text>
+</svg>
