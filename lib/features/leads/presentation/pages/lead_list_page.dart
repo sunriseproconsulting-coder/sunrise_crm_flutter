@@ -132,9 +132,12 @@ class _LeadListPageState extends State<LeadListPage>
         users.add(FilterUser(id: currentUser.id, name: 'My Leads'));
       }
 
-      if (mounted) {
-        setState(() => _users = users);
-      }
+      // Defer setState to next frame to avoid mid-frame rebuilds that cause jank
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          setState(() => _users = users);
+        }
+      });
     } catch (e) {
       // Log error for debugging
       debugPrint('Failed to load users for filter: $e');
@@ -143,6 +146,7 @@ class _LeadListPageState extends State<LeadListPage>
 
   @override
   void dispose() {
+    _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     super.dispose();
   }
@@ -211,13 +215,37 @@ class _LeadListPageState extends State<LeadListPage>
         ],
       ),
       body: BlocConsumer<LeadBloc, LeadState>(
-        // Only rebuild on list-related states, ignore detail states
+        // Only listen for list-level operations, not detail-level operations
+        // This prevents duplicate snackbars when detail page is open
+        listenWhen: (previous, current) {
+          if (current is LeadOperationSuccess) {
+            // Don't show snackbar for assign/update messages - detail page handles those
+            final msg = current.message.toLowerCase();
+            if (msg.contains('assigned') || msg.contains('updated') || msg.contains('status')) {
+              return false;
+            }
+          }
+          return true;
+        },
+        // Optimized buildWhen: prevent unnecessary rebuilds during refresh
         buildWhen: (previous, current) {
+          // Don't rebuild on LeadOperationSuccess - listener handles the snackbar
+          if (current is LeadOperationSuccess) return false;
+
+          // Don't rebuild if just transitioning to refresh state with same data
+          if (previous is LeadLoaded && current is LeadLoaded) {
+            // Only rebuild if actual lead data changed, not just isRefreshing flag
+            if (previous.leads == current.leads && previous.isRefreshing != current.isRefreshing) {
+              // Still allow rebuild if going FROM refreshing TO not refreshing (new data arrived)
+              return !current.isRefreshing;
+            }
+            return previous.leads != current.leads;
+          }
+
           return current is LeadLoading ||
               current is LeadLoaded ||
               current is LeadLoadingMore ||
-              (current is LeadError && current.previousLeads != null) ||
-              current is LeadOperationSuccess;
+              (current is LeadError && current.previousLeads != null);
         },
         listener: (context, state) {
           if (state is LeadError) {
@@ -334,6 +362,7 @@ class _LeadListPageState extends State<LeadListPage>
                                 (authState.user.role == 'ADMIN' || authState.user.role == 'HR');
 
                             final card = LeadCard(
+                              key: ValueKey('lead_${lead.id}'),
                               lead: lead,
                               onTap: () {
                                 _shouldAnimate = false; // Don't animate on return
@@ -394,9 +423,9 @@ class _LeadListPageState extends State<LeadListPage>
   Widget _buildFilterBar() {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    // Status options
-    final activeStatuses = ['new', 'contacted', 'qualified', 'proposal', 'negotiation', 'followup'];
-    final hiddenStatuses = ['won', 'lost', 'converted'];
+    // Status options - aligned with LeadStatus.values from API
+    final activeStatuses = ['new', 'contacted', 'interested', 'site_visit_planned', 'site_visit_done', 'negotiation'];
+    final hiddenStatuses = ['converted', 'lost'];
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -480,7 +509,26 @@ class _LeadListPageState extends State<LeadListPage>
                     ),
                     ...activeStatuses.map((status) => DropdownMenuItem<String?>(
                       value: status,
-                      child: Text(LeadStatus.displayNames[status] ?? status, style: TextStyle(color: isDark ? Colors.white : Colors.black87)),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 10,
+                            height: 10,
+                            decoration: BoxDecoration(
+                              color: Color(LeadStatus.getColorCode(status)),
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              LeadStatus.getDisplayName(status),
+                              style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
                     )),
                     DropdownMenuItem<String?>(
                       value: '__show_all__',
@@ -496,7 +544,20 @@ class _LeadListPageState extends State<LeadListPage>
                       const DropdownMenuItem<String?>(enabled: false, value: '__divider__', child: Divider()),
                       ...hiddenStatuses.map((status) => DropdownMenuItem<String?>(
                         value: status,
-                        child: Text(LeadStatus.displayNames[status] ?? status, style: TextStyle(color: Colors.grey[600])),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 10,
+                              height: 10,
+                              decoration: BoxDecoration(
+                                color: Color(LeadStatus.getColorCode(status)),
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(LeadStatus.getDisplayName(status), style: TextStyle(color: Colors.grey[600])),
+                          ],
+                        ),
                       )),
                     ],
                   ],
@@ -525,21 +586,10 @@ class _LeadListPageState extends State<LeadListPage>
   void _applyQuickFilters() {
     LeadFilter newFilter;
 
-    // Map Flutter status values to database values
+    // Status values are now aligned with API - use directly (uppercase for API)
     String? dbStatus;
     if (_selectedStatus != null) {
-      const statusMap = {
-        'new': 'NEW',
-        'contacted': 'INTERESTED',
-        'qualified': 'SITE_VISIT_PLANNED',
-        'proposal': 'SITE_VISIT_DONE',
-        'negotiation': 'NEGOTIATION',
-        'followup': 'INTERESTED',
-        'won': 'CONVERTED',
-        'lost': 'LOST',
-        'converted': 'CONVERTED',
-      };
-      dbStatus = statusMap[_selectedStatus] ?? _selectedStatus!.toUpperCase();
+      dbStatus = _selectedStatus!.toUpperCase();
     }
 
     if (dbStatus != null) {

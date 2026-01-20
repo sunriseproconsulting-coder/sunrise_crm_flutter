@@ -33,10 +33,8 @@ class LeadDetailPage extends StatefulWidget {
 class _LeadDetailPageState extends State<LeadDetailPage> {
   LeadCacheService? _cacheService;
   bool _isNotesExpanded = false;
-  bool _isTimelineExpanded = false;
-  List<dynamic>? _timelineActivities;
-  bool _isLoadingTimeline = false;
   final TextEditingController _noteController = TextEditingController();
+  Lead? _cachedLead; // Cache lead to show during loading/operation states
 
   @override
   void initState() {
@@ -66,6 +64,21 @@ class _LeadDetailPageState extends State<LeadDetailPage> {
 
     return BlocConsumer<LeadBloc, LeadState>(
       buildWhen: (previous, current) {
+        // Optimized: Only rebuild when actual data changes
+        if (current is LeadDetailLoaded && previous is LeadDetailLoaded) {
+          // Compare lead objects to avoid rebuilds on same data
+          return previous.lead != current.lead;
+        }
+        if (current is LeadOperationSuccess && previous is LeadOperationSuccess) {
+          return previous.lead != current.lead;
+        }
+        // Don't rebuild for loading/operation states if we have cached data
+        // This prevents flicker by keeping current content visible
+        if ((current is LeadDetailLoading || current is LeadOperationInProgress) &&
+            _cachedLead != null) {
+          return false;
+        }
+        // Rebuild on state type changes
         return current is LeadDetailLoading ||
             current is LeadDetailLoaded ||
             current is LeadOperationInProgress ||
@@ -73,9 +86,7 @@ class _LeadDetailPageState extends State<LeadDetailPage> {
             current is LeadError;
       },
       listener: (context, state) {
-        debugPrint('LeadBloc state changed: ${state.runtimeType}');
         if (state is LeadOperationSuccess) {
-          debugPrint('LeadOperationSuccess: ${state.message}');
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(state.message),
@@ -87,7 +98,6 @@ class _LeadDetailPageState extends State<LeadDetailPage> {
             context.pop();
           }
         } else if (state is LeadError) {
-          debugPrint('LeadError: ${state.message}');
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(state.message),
@@ -97,19 +107,27 @@ class _LeadDetailPageState extends State<LeadDetailPage> {
         }
       },
       builder: (context, state) {
-        if (state is LeadDetailLoading || state is LeadOperationInProgress) {
+        // Determine lead data from current state or cache
+        Lead? leadData;
+        if (state is LeadDetailLoaded) {
+          leadData = state.lead;
+          _cachedLead = leadData; // Update cache
+          _cacheService?.cacheLead(leadData);
+        } else if (state is LeadOperationSuccess && state.lead != null) {
+          leadData = state.lead;
+          _cachedLead = leadData; // Update cache
+        } else if ((state is LeadDetailLoading || state is LeadOperationInProgress) &&
+            _cachedLead != null) {
+          // Use cached lead during loading to prevent flicker
+          leadData = _cachedLead;
+        }
+
+        // Show loading only on first load (no cached data)
+        if (state is LeadDetailLoading && _cachedLead == null) {
           return Scaffold(
             appBar: AppBar(title: const Text('Lead Details')),
             body: const Center(child: CircularProgressIndicator()),
           );
-        }
-
-        Lead? leadData;
-        if (state is LeadDetailLoaded) {
-          leadData = state.lead;
-          _cacheService?.cacheLead(leadData);
-        } else if (state is LeadOperationSuccess && state.lead != null) {
-          leadData = state.lead;
         }
 
         if (leadData != null) {
@@ -166,24 +184,20 @@ class _LeadDetailPageState extends State<LeadDetailPage> {
         ],
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             // Header Card (Contact + Actions + Status)
             _buildHeaderCard(lead, isDark),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
 
             // Quick Actions Card
             _buildQuickActionsCard(lead, isDark),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
 
             // Lead Details Card with Expandable Notes
             _buildLeadDetailsCard(lead, isDark),
-            const SizedBox(height: 12),
-
-            // Activity Card (Simplified)
-            _buildActivityCard(lead, isDark),
           ],
         ),
       ),
@@ -193,7 +207,7 @@ class _LeadDetailPageState extends State<LeadDetailPage> {
   // ===== Header Card =====
   Widget _buildHeaderCard(Lead lead, bool isDark) {
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: isDark ? AppColors.cardDark : Colors.white,
         borderRadius: BorderRadius.circular(12),
@@ -734,7 +748,7 @@ class _LeadDetailPageState extends State<LeadDetailPage> {
     if (newNote.isEmpty) return;
 
     _noteController.clear();
-    _saveNoteAndLogActivity(lead, newNote);
+    _saveNote(lead, newNote);
 
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Note added'), duration: Duration(seconds: 1)),
@@ -749,338 +763,6 @@ class _LeadDetailPageState extends State<LeadDetailPage> {
         .where((n) => n.trim().isNotEmpty)
         .toList();
     return notesList;
-  }
-
-  // ===== Activity Timeline (Expandable) =====
-  Future<void> _loadTimeline(int leadId) async {
-    if (_isLoadingTimeline) return;
-    setState(() => _isLoadingTimeline = true);
-
-    try {
-      final apiClient = sl<ApiClient>();
-      final response = await apiClient.get('/leads/$leadId/timeline');
-      final data = response.data as Map<String, dynamic>;
-
-      if (data['success'] == true && data['data'] != null) {
-        setState(() {
-          _timelineActivities = data['data'] as List<dynamic>;
-          _isLoadingTimeline = false;
-        });
-      } else {
-        setState(() => _isLoadingTimeline = false);
-      }
-    } catch (e) {
-      debugPrint('Failed to load timeline: $e');
-      setState(() => _isLoadingTimeline = false);
-    }
-  }
-
-  Widget _buildActivityCard(Lead lead, bool isDark) {
-    final activityCount = lead.activityCount ?? 0;
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: isDark ? AppColors.cardDark : Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: isDark ? AppColors.borderDark : AppColors.borderLight,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Header - tappable to expand
-          InkWell(
-            onTap: () {
-              setState(() => _isTimelineExpanded = !_isTimelineExpanded);
-              if (_isTimelineExpanded && _timelineActivities == null) {
-                _loadTimeline(lead.id);
-              }
-            },
-            borderRadius: BorderRadius.circular(8),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: AppColors.info.withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Icon(Icons.timeline, color: AppColors.info, size: 20),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Activity Timeline',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: isDark
-                              ? AppColors.textPrimaryDark
-                              : AppColors.textPrimaryLight,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        activityCount > 0
-                            ? '$activityCount activit${activityCount == 1 ? 'y' : 'ies'}'
-                            : 'No activities yet',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: isDark
-                              ? AppColors.textSecondaryDark
-                              : AppColors.textSecondaryLight,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Icon(
-                  _isTimelineExpanded ? Icons.expand_less : Icons.expand_more,
-                  color: AppColors.info,
-                ),
-              ],
-            ),
-          ),
-
-          // Expanded Timeline Content
-          if (_isTimelineExpanded) ...[
-            const SizedBox(height: 12),
-            const Divider(height: 1),
-            const SizedBox(height: 12),
-
-            if (_isLoadingTimeline)
-              const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(16),
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              )
-            else if (_timelineActivities == null || _timelineActivities!.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                child: Center(
-                  child: Column(
-                    children: [
-                      Icon(Icons.history, size: 40, color: Colors.grey[400]),
-                      const SizedBox(height: 8),
-                      Text(
-                        'No activities recorded',
-                        style: TextStyle(color: Colors.grey[600]),
-                      ),
-                    ],
-                  ),
-                ),
-              )
-            else
-              ..._timelineActivities!.take(10).map((activity) {
-                return _buildTimelineItem(activity, isDark);
-              }),
-
-            // View All / Log Activity buttons
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    icon: const Icon(Icons.add, size: 18),
-                    label: const Text('Log Activity'),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                    ),
-                    onPressed: () => context.push(
-                      '/leads/${lead.id}/activity?name=${Uri.encodeComponent(lead.name)}',
-                    ),
-                  ),
-                ),
-                if (_timelineActivities != null && _timelineActivities!.length > 10) ...[
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      icon: const Icon(Icons.history, size: 18),
-                      label: const Text('View All'),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                      ),
-                      onPressed: () => context.push(
-                        '/leads/${lead.id}/activity?name=${Uri.encodeComponent(lead.name)}',
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTimelineItem(Map<String, dynamic> activity, bool isDark) {
-    final type = activity['type']?.toString() ?? 'other';
-    final notes = activity['notes']?.toString() ?? '';
-    final createdAt = activity['created_at'] != null
-        ? DateTime.tryParse(activity['created_at'].toString())
-        : null;
-    final createdBy = activity['created_by_name']?.toString();
-
-    // Get icon and color based on type
-    IconData icon;
-    Color color;
-    String displayType;
-
-    switch (type.toLowerCase()) {
-      case 'lead_created':
-        icon = Icons.add_circle;
-        color = AppColors.success;
-        displayType = 'Lead Created';
-        break;
-      case 'status_change':
-        icon = Icons.flag;
-        color = AppColors.warning;
-        displayType = 'Status Changed';
-        break;
-      case 'call':
-        icon = Icons.phone;
-        color = AppColors.info;
-        displayType = 'Call';
-        break;
-      case 'whatsapp':
-        icon = Icons.chat;
-        color = const Color(0xFF25D366);
-        displayType = 'WhatsApp';
-        break;
-      case 'sms':
-        icon = Icons.sms;
-        color = AppColors.primary;
-        displayType = 'SMS';
-        break;
-      case 'email':
-        icon = Icons.email;
-        color = AppColors.secondary;
-        displayType = 'Email';
-        break;
-      case 'site_visit':
-        icon = Icons.location_on;
-        color = AppColors.warning;
-        displayType = 'Site Visit';
-        break;
-      case 'meeting':
-        icon = Icons.people;
-        color = AppColors.primary;
-        displayType = 'Meeting';
-        break;
-      case 'note':
-        icon = Icons.note;
-        color = Colors.grey;
-        displayType = 'Note';
-        break;
-      case 'priority_change':
-        icon = Icons.priority_high;
-        color = AppColors.error;
-        displayType = 'Priority Changed';
-        break;
-      case 'lead_assigned':
-        icon = Icons.assignment_ind;
-        color = AppColors.info;
-        displayType = 'Lead Assigned';
-        break;
-      default:
-        icon = Icons.event;
-        color = Colors.grey;
-        displayType = type.replaceAll('_', ' ').split(' ').map((w) =>
-            w.isNotEmpty ? '${w[0].toUpperCase()}${w.substring(1)}' : w).join(' ');
-    }
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(6),
-            decoration: BoxDecoration(
-              color: color.withOpacity(0.1),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Icon(icon, size: 16, color: color),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      displayType,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13,
-                        color: isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight,
-                      ),
-                    ),
-                    const Spacer(),
-                    if (createdAt != null)
-                      Text(
-                        _formatTimeAgo(createdAt),
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: isDark ? AppColors.textTertiaryDark : AppColors.textTertiaryLight,
-                        ),
-                      ),
-                  ],
-                ),
-                if (notes.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    notes,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight,
-                    ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-                if (createdBy != null && createdBy.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    'by $createdBy',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontStyle: FontStyle.italic,
-                      color: isDark ? AppColors.textTertiaryDark : AppColors.textTertiaryLight,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  String _formatTimeAgo(DateTime dateTime) {
-    final now = DateTime.now();
-    final difference = now.difference(dateTime);
-
-    if (difference.inDays > 30) {
-      return '${dateTime.day}/${dateTime.month}/${dateTime.year}';
-    } else if (difference.inDays > 0) {
-      return '${difference.inDays}d ago';
-    } else if (difference.inHours > 0) {
-      return '${difference.inHours}h ago';
-    } else if (difference.inMinutes > 0) {
-      return '${difference.inMinutes}m ago';
-    } else {
-      return 'Just now';
-    }
   }
 
   // ===== Status & Priority Chips =====
@@ -1300,55 +982,92 @@ class _LeadDetailPageState extends State<LeadDetailPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Schedule Follow-up Reminder',
+              'Schedule Follow-up',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
             Text(
-              'You\'ll get a notification to follow up with ${lead.name}',
+              'Set a reminder to follow up with ${lead.name}',
               style: TextStyle(color: Colors.grey[600], fontSize: 14),
             ),
             const SizedBox(height: 16),
             _buildFollowupOption(
               icon: Icons.timer,
               label: 'In 30 minutes',
-              onTap: () => _scheduleFollowupNotification(lead, const Duration(minutes: 30)),
+              onTap: () => _createFollowupWithNotification(lead, DateTime.now().add(const Duration(minutes: 30))),
             ),
             _buildFollowupOption(
               icon: Icons.schedule,
               label: 'In 1 hour',
-              onTap: () => _scheduleFollowupNotification(lead, const Duration(hours: 1)),
+              onTap: () => _createFollowupWithNotification(lead, DateTime.now().add(const Duration(hours: 1))),
             ),
             _buildFollowupOption(
               icon: Icons.access_time,
               label: 'In 2 hours',
-              onTap: () => _scheduleFollowupNotification(lead, const Duration(hours: 2)),
+              onTap: () => _createFollowupWithNotification(lead, DateTime.now().add(const Duration(hours: 2))),
             ),
             _buildFollowupOption(
               icon: Icons.wb_sunny,
               label: 'Tomorrow 9 AM',
-              onTap: () => _scheduleFollowupNotificationForTomorrow(lead),
+              onTap: () {
+                final now = DateTime.now();
+                final tomorrow = DateTime(now.year, now.month, now.day + 1, 9, 0);
+                _createFollowupWithNotification(lead, tomorrow);
+              },
             ),
-            const SizedBox(height: 8),
-            // Also show option to go to full followup scheduling page
-            SizedBox(
-              width: double.infinity,
-              child: TextButton.icon(
-                icon: const Icon(Icons.calendar_month),
-                label: const Text('Schedule for specific date...'),
-                onPressed: () {
-                  Navigator.pop(context);
-                  this.context.push(
-                    '/leads/${lead.id}/followups?name=${Uri.encodeComponent(lead.name)}',
-                  );
-                },
-              ),
+            _buildFollowupOption(
+              icon: Icons.calendar_month,
+              label: 'Custom date & time...',
+              onTap: () => _showCustomDateTimePicker(lead),
             ),
             const SizedBox(height: 8),
           ],
         ),
       ),
     );
+  }
+
+  Future<void> _showCustomDateTimePicker(Lead lead) async {
+    // Pick date first
+    final now = DateTime.now();
+    final pickedDate = await showDatePicker(
+      context: context,
+      initialDate: now.add(const Duration(days: 1)),
+      firstDate: now,
+      lastDate: now.add(const Duration(days: 365)),
+    );
+
+    if (pickedDate == null || !mounted) return;
+
+    // Then pick time
+    final pickedTime = await showTimePicker(
+      context: context,
+      initialTime: const TimeOfDay(hour: 9, minute: 0),
+    );
+
+    if (pickedTime == null || !mounted) return;
+
+    // Combine date and time
+    final scheduledDateTime = DateTime(
+      pickedDate.year,
+      pickedDate.month,
+      pickedDate.day,
+      pickedTime.hour,
+      pickedTime.minute,
+    );
+
+    // Validate time is in the future
+    if (scheduledDateTime.isBefore(DateTime.now())) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please select a future date and time'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+      return;
+    }
+
+    await _createFollowupWithNotification(lead, scheduledDateTime);
   }
 
   Widget _buildFollowupOption({
@@ -1367,25 +1086,27 @@ class _LeadDetailPageState extends State<LeadDetailPage> {
     );
   }
 
-  Future<void> _scheduleFollowupNotification(Lead lead, Duration duration) async {
-    final scheduledTime = DateTime.now().add(duration);
-    await _scheduleNotification(lead, scheduledTime);
-  }
-
-  Future<void> _scheduleFollowupNotificationForTomorrow(Lead lead) async {
-    final now = DateTime.now();
-    final tomorrow = DateTime(now.year, now.month, now.day + 1, 9, 0);
-    await _scheduleNotification(lead, tomorrow);
-  }
-
-  Future<void> _scheduleNotification(Lead lead, DateTime scheduledTime) async {
+  Future<void> _createFollowupWithNotification(Lead lead, DateTime scheduledTime) async {
     try {
+      // 1. Create follow-up entry in database via API
+      final apiClient = sl<ApiClient>();
+      final response = await apiClient.post('/followups', data: {
+        'leadid': lead.id, // API expects 'leadid' not 'lead_id'
+        'datetime': scheduledTime.toIso8601String(), // API expects 'datetime' not 'scheduled_at'
+        'type': 'call', // Default type
+        'priority': lead.priority.toLowerCase(), // Use lead's priority
+        'notes': 'Follow up with ${lead.name}',
+      });
+
+      if (response.data['success'] != true) {
+        throw Exception(response.data['message'] ?? 'Failed to create follow-up');
+      }
+
+      // 2. Schedule local notification
       final notificationService = LocalNotificationService();
       await notificationService.initialize();
 
-      // Generate unique notification ID based on lead ID and time
       final notificationId = 30000 + lead.id + scheduledTime.millisecondsSinceEpoch % 10000;
-
       await notificationService.scheduleNotification(
         id: notificationId,
         title: 'Follow up with ${lead.name}',
@@ -1398,7 +1119,7 @@ class _LeadDetailPageState extends State<LeadDetailPage> {
         final timeDesc = _formatScheduledTime(scheduledTime);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Reminder set for $timeDesc'),
+            content: Text('Follow-up scheduled for $timeDesc'),
             backgroundColor: AppColors.success,
           ),
         );
@@ -1407,7 +1128,7 @@ class _LeadDetailPageState extends State<LeadDetailPage> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Failed to schedule reminder: $e'),
+            content: Text('Failed to schedule follow-up: $e'),
             backgroundColor: AppColors.error,
           ),
         );
@@ -1537,15 +1258,9 @@ class _LeadDetailPageState extends State<LeadDetailPage> {
                       ? null
                       : (_) {
                           Navigator.pop(context);
-                          if (status == 'lost') {
-                            _cacheService?.clearTimelineForLostLead(lead.id);
-                          }
-                          this.context.read<LeadBloc>().add(
-                                UpdateLeadStatusEvent(
-                                  id: lead.id,
-                                  status: status,
-                                ),
-                              );
+                          // Use UpdateLeadEvent like priority picker for proper page refresh
+                          final updatedLead = lead.copyWith(status: status);
+                          this.context.read<LeadBloc>().add(UpdateLeadEvent(updatedLead));
                         },
                 );
               }).toList(),
@@ -1751,7 +1466,7 @@ class _LeadDetailPageState extends State<LeadDetailPage> {
                   Navigator.pop(context);
                   final newNote = controller.text.trim();
                   if (newNote.isNotEmpty) {
-                    _saveNoteAndLogActivity(lead, newNote);
+                    _saveNote(lead, newNote);
                   }
                 },
                 child: const Text('Save Note'),
@@ -1764,8 +1479,7 @@ class _LeadDetailPageState extends State<LeadDetailPage> {
     );
   }
 
-  Future<void> _saveNoteAndLogActivity(Lead lead, String newNote) async {
-    // Update lead notes
+  void _saveNote(Lead lead, String newNote) {
     final existingNotes = lead.notes ?? '';
     final timestamp = _formatDate(DateTime.now());
     final updatedNotes = existingNotes.isEmpty
@@ -1773,24 +1487,6 @@ class _LeadDetailPageState extends State<LeadDetailPage> {
         : '$existingNotes\n\n[$timestamp] $newNote';
     final updatedLead = lead.copyWith(notes: updatedNotes);
     context.read<LeadBloc>().add(UpdateLeadEvent(updatedLead));
-
-    // Log note activity to timeline
-    try {
-      final apiClient = sl<ApiClient>();
-      await apiClient.post('/activities', data: {
-        'lead_id': lead.id,
-        'type': 'note',
-        'notes': newNote,
-      });
-
-      // Refresh timeline if expanded
-      if (_isTimelineExpanded) {
-        _timelineActivities = null;
-        _loadTimeline(lead.id);
-      }
-    } catch (e) {
-      debugPrint('Failed to log note activity: $e');
-    }
   }
 
   void _updateField(Lead lead, String field, String value) {
@@ -1899,7 +1595,7 @@ class _LeadDetailPageState extends State<LeadDetailPage> {
                     ? null
                     : () {
                         Navigator.pop(dialogContext);
-                        _assignLead(lead.id, user.id, user.name);
+                        _assignLead(lead.id, user.id, user.name, lead);
                       },
               );
             },
@@ -1915,10 +1611,13 @@ class _LeadDetailPageState extends State<LeadDetailPage> {
     );
   }
 
-  Future<void> _assignLead(int leadId, int userId, String userName) async {
+  Future<void> _assignLead(int leadId, int userId, String userName, Lead currentLead) async {
     try {
       final apiClient = sl<ApiClient>();
       await apiClient.post('/leads/$leadId/assign', data: {'user_id': userId});
+
+      // Invalidate cache for this lead
+      _cacheService?.invalidateLeadCache(leadId);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1927,7 +1626,9 @@ class _LeadDetailPageState extends State<LeadDetailPage> {
             backgroundColor: AppColors.success,
           ),
         );
-        context.read<LeadBloc>().add(GetLeadDetail(leadId));
+
+        // Refresh lead detail from server to get updated assignee data
+        context.read<LeadBloc>().add(GetLeadDetail(leadId, forceNetwork: true));
       }
     } catch (e) {
       if (mounted) {

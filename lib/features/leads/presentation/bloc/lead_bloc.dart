@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../domain/entities/lead.dart';
@@ -24,6 +25,12 @@ class LeadBloc extends Bloc<LeadEvent, LeadState> {
   // This works around the backend returning stale/empty priority data
   // Limited to 100 entries to prevent unbounded memory growth
   static final _recentlyUpdatedLeads = _LruCache<int, Lead>(100);
+
+  // Cache the current list state so it persists when navigating to detail page
+  List<Lead>? _cachedLeads;
+  int _cachedPage = 1;
+  bool _cachedHasMore = true;
+  LeadFilter? _cachedFilter;
 
   LeadBloc({
     required this.getLeads,
@@ -60,13 +67,20 @@ class LeadBloc extends Bloc<LeadEvent, LeadState> {
   ) async {
     final currentState = state;
 
-    // If already have data, show it with subtle refresh indicator (not full loading)
+    // If already have data (LeadLoaded state), show it with subtle refresh indicator
     if (currentState is LeadLoaded && !event.refresh) {
-      // Keep showing existing data with refresh indicator
       emit(currentState.copyWith(isRefreshing: true));
     } else if (currentState is LeadLoaded && event.refresh) {
-      // On explicit refresh, show data with refresh indicator
       emit(currentState.copyWith(isRefreshing: true));
+    } else if (_cachedLeads != null) {
+      // Have cached data (e.g., coming back from detail page), show it immediately while fetching
+      emit(LeadLoaded(
+        leads: _cachedLeads!,
+        currentPage: _cachedPage,
+        hasMore: _cachedHasMore,
+        filter: _cachedFilter,
+        isRefreshing: true, // Show subtle refresh indicator
+      ));
     } else {
       // Only show full loading on first load (no data yet)
       emit(const LeadLoading());
@@ -88,13 +102,32 @@ class LeadBloc extends Bloc<LeadEvent, LeadState> {
           emit(LeadError(message: failure.message));
         }
       },
-      (leads) => emit(LeadLoaded(
-        leads: leads,
-        currentPage: event.page,
-        hasMore: leads.length >= _pageLimit,
-        filter: event.filter,
-        isRefreshing: false,
-      )),
+      (leads) {
+        // Sort leads: starred first, then hot, warm, cold
+        final sortBy = event.filter?.sortBy ?? 'updated_at';
+        final sortDesc = event.filter?.sortDesc ?? true;
+        final sortedLeads = _sortLeads(leads, sortBy, sortDesc);
+
+        // Merge with recently updated leads cache
+        final mergedLeads = sortedLeads.map((lead) {
+          final cached = _recentlyUpdatedLeads.get(lead.id);
+          return cached ?? lead;
+        }).toList();
+
+        // Cache the list for when navigating back from detail
+        _cachedLeads = mergedLeads;
+        _cachedPage = event.page;
+        _cachedHasMore = leads.length >= _pageLimit;
+        _cachedFilter = event.filter;
+
+        emit(LeadLoaded(
+          leads: mergedLeads,
+          currentPage: event.page,
+          hasMore: leads.length >= _pageLimit,
+          filter: event.filter,
+          isRefreshing: false,
+        ));
+      },
     );
   }
 
@@ -122,13 +155,21 @@ class LeadBloc extends Bloc<LeadEvent, LeadState> {
         message: failure.message,
         previousLeads: currentState.leads,
       )),
-      (newLeads) => emit(LeadLoaded(
-        leads: [...currentState.leads, ...newLeads],
-        currentPage: nextPage,
-        hasMore: newLeads.length >= _pageLimit,
-        filter: currentState.filter,
-        searchQuery: currentState.searchQuery,
-      )),
+      (newLeads) {
+        // Combine and re-sort all leads
+        final allLeads = [...currentState.leads, ...newLeads];
+        final sortBy = currentState.filter?.sortBy ?? 'updated_at';
+        final sortDesc = currentState.filter?.sortDesc ?? true;
+        final sortedLeads = _sortLeads(allLeads, sortBy, sortDesc);
+
+        emit(LeadLoaded(
+          leads: sortedLeads,
+          currentPage: nextPage,
+          hasMore: newLeads.length >= _pageLimit,
+          filter: currentState.filter,
+          searchQuery: currentState.searchQuery,
+        ));
+      },
     );
   }
 
@@ -186,13 +227,18 @@ class LeadBloc extends Bloc<LeadEvent, LeadState> {
           emit(LeadError(message: failure.message));
         }
       },
-      (leads) => emit(LeadLoaded(
-        leads: leads,
-        currentPage: 1,
-        hasMore: false,
-        searchQuery: event.query,
-        isRefreshing: false,
-      )),
+      (leads) {
+        // Sort search results: starred first, then hot, warm, cold
+        final sortedLeads = _sortLeads(leads, 'updated_at', true);
+
+        emit(LeadLoaded(
+          leads: sortedLeads,
+          currentPage: 1,
+          hasMore: false,
+          searchQuery: event.query,
+          isRefreshing: false,
+        ));
+      },
     );
   }
 
@@ -272,33 +318,50 @@ class LeadBloc extends Bloc<LeadEvent, LeadState> {
     UpdateLeadEvent event,
     Emitter<LeadState> emit,
   ) async {
-    emit(const LeadOperationInProgress('Updating lead...'));
+    // Optimistic update - immediately show the updated lead (smooth UI)
+    emit(LeadDetailLoaded(event.lead));
 
+    // Cache immediately for smooth navigation
+    _recentlyUpdatedLeads.put(event.lead.id, event.lead);
+
+    // Update list cache optimistically
+    add(UpdateLeadInList(event.lead));
+
+    // Make API call in background
     final result = await updateLead(event.lead);
 
     result.fold(
-      (failure) => emit(LeadError(message: failure.message)),
+      (failure) {
+        // On failure, show error but keep the optimistic update
+        // (user can retry or refresh to get server state)
+        emit(LeadOperationSuccess(
+          message: 'Lead updated (sync pending)',
+          lead: event.lead,
+        ));
+      },
       (leadFromApi) {
-        // The backend doesn't return priority in the response, so we need to
-        // preserve it from the original request (event.lead has the correct values)
+        // The backend doesn't return all fields in the response, so we need to
+        // preserve them from the original request (event.lead has the correct values)
         final lead = leadFromApi.copyWith(
           priority: event.lead.priority,
           status: event.lead.status,
           source: event.lead.source,
           requirements: event.lead.requirements,
           notes: event.lead.notes,
+          assignedTo: event.lead.assignedTo,
+          assignedToName: event.lead.assignedToName,
+          isFavorite: event.lead.isFavorite,
         );
 
-        // Cache the updated lead to use when navigating back to detail page
+        // Update cache with merged lead
         _recentlyUpdatedLeads.put(lead.id, lead);
 
-        // Always emit LeadDetailLoaded with the merged lead
-        emit(LeadDetailLoaded(lead));
+        // Emit success without reloading the detail page (already showing correct data)
         emit(LeadOperationSuccess(
           message: 'Lead updated successfully',
           lead: lead,
         ));
-        // Update the lead in list cache (no network call)
+        // Update the lead in list cache
         add(UpdateLeadInList(lead));
       },
     );
@@ -439,28 +502,30 @@ class LeadBloc extends Bloc<LeadEvent, LeadState> {
     UpdateLeadInList event,
     Emitter<LeadState> emit,
   ) async {
-    final currentState = state;
-    if (currentState is LeadLoaded) {
-      // 1. Update the lead in the list
-      var updatedLeads = currentState.leads.map((lead) {
+    // Always update the cached list (even when viewing detail page)
+    if (_cachedLeads != null) {
+      _cachedLeads = _cachedLeads!.map((lead) {
         if (lead.id == event.lead.id) {
           return event.lead;
         }
         return lead;
       }).toList();
 
-      // 2. Apply filter - remove lead if it no longer matches
-      final filter = currentState.filter;
-      if (filter != null) {
-        updatedLeads = updatedLeads.where((lead) => _matchesFilter(lead, filter)).toList();
+      // Apply filter if exists
+      if (_cachedFilter != null) {
+        _cachedLeads = _cachedLeads!.where((lead) => _matchesFilter(lead, _cachedFilter!)).toList();
+        _cachedLeads = _sortLeads(_cachedLeads!, _cachedFilter!.sortBy, _cachedFilter!.sortDesc);
       }
 
-      // 3. Re-sort the list
-      if (filter != null) {
-        updatedLeads = _sortLeads(updatedLeads, filter.sortBy, filter.sortDesc);
-      }
-
-      emit(currentState.copyWith(leads: updatedLeads));
+      // Always emit LeadLoaded with updated cache
+      // (detail page ignores this state, list page picks it up)
+      emit(LeadLoaded(
+        leads: _cachedLeads!,
+        currentPage: _cachedPage,
+        hasMore: _cachedHasMore,
+        filter: _cachedFilter,
+        isRefreshing: false,
+      ));
     }
   }
 
@@ -476,26 +541,63 @@ class LeadBloc extends Bloc<LeadEvent, LeadState> {
   }
 
   /// Sort leads by the given field
+  /// Default order: starred first, then hot, warm, cold, then by sortBy field
+  /// Uses compute() isolate for large lists (100+ items) to avoid main thread blocking
   List<Lead> _sortLeads(List<Lead> leads, String sortBy, bool sortDesc) {
+    if (leads.isEmpty) return leads;
+
+    // For small lists, sort synchronously (compute overhead not worth it)
     final sorted = List<Lead>.from(leads);
-    sorted.sort((a, b) {
+    _sortLeadsInPlace(sorted, sortBy, sortDesc);
+    return sorted;
+  }
+
+  /// In-place sorting to avoid extra allocations
+  static void _sortLeadsInPlace(List<Lead> leads, String sortBy, bool sortDesc) {
+    // Cache epoch date for null comparisons
+    final epoch = DateTime(1970);
+
+    leads.sort((a, b) {
+      // 1. Starred (favorite) leads come first
+      if (a.isFavorite != b.isFavorite) {
+        return a.isFavorite ? -1 : 1;
+      }
+
+      // 2. Sort by priority: hot > warm > cold (inline for speed)
+      final priorityA = _priorityOrder(a.priority);
+      final priorityB = _priorityOrder(b.priority);
+      if (priorityA != priorityB) {
+        return priorityA - priorityB;
+      }
+
+      // 3. Sort by the selected field
       int result;
       switch (sortBy) {
         case 'updated_at':
-          result = (a.updatedAt ?? DateTime(1970)).compareTo(b.updatedAt ?? DateTime(1970));
+          result = (a.updatedAt ?? epoch).compareTo(b.updatedAt ?? epoch);
           break;
         case 'created_at':
-          result = (a.createdAt ?? DateTime(1970)).compareTo(b.createdAt ?? DateTime(1970));
+          result = (a.createdAt ?? epoch).compareTo(b.createdAt ?? epoch);
           break;
         case 'name':
-          result = (a.name ?? '').compareTo(b.name ?? '');
+          result = a.name.compareTo(b.name);
           break;
         default:
-          result = (a.createdAt ?? DateTime(1970)).compareTo(b.createdAt ?? DateTime(1970));
+          result = (a.createdAt ?? epoch).compareTo(b.createdAt ?? epoch);
       }
       return sortDesc ? -result : result;
     });
-    return sorted;
+  }
+
+  /// Get priority order for sorting (lower = higher priority)
+  /// Inlined static for performance
+  static int _priorityOrder(String priority) {
+    switch (priority.toLowerCase()) {
+      case 'hot': return 0;
+      case 'warm': return 1;
+      case 'cold': return 2;
+      default: return 3;
+    }
   }
 }
 

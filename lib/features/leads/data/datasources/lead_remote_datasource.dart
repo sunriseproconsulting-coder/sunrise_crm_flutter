@@ -1,8 +1,17 @@
+import 'package:flutter/foundation.dart';
+
 import '../../../../core/constants/api_constants.dart';
 import '../../../../core/error/exceptions.dart';
 import '../../../../core/network/api_client.dart';
 import '../../domain/entities/lead.dart';
 import '../models/lead_model.dart';
+
+/// Top-level function for parsing leads in isolate (required for compute)
+List<LeadModel> _parseLeadsInIsolate(List<dynamic> jsonList) {
+  return jsonList
+      .map((e) => LeadModel.fromJson(e as Map<String, dynamic>))
+      .toList();
+}
 
 /// Remote data source for leads
 abstract class LeadRemoteDataSource {
@@ -45,9 +54,6 @@ abstract class LeadRemoteDataSource {
 
   /// Search leads
   Future<List<LeadModel>> searchLeads(String query);
-
-  /// Get lead timeline
-  Future<List<Map<String, dynamic>>> getLeadTimeline(int leadId);
 }
 
 /// Implementation of LeadRemoteDataSource
@@ -90,18 +96,22 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
 
       // Handle direct list response
       if (leadsData is List) {
-        return leadsData
-            .map((e) => LeadModel.fromJson(e as Map<String, dynamic>))
-            .toList();
+        // Offload to isolate if list is large (>10 items) to prevent UI jank
+        if (leadsData.length > 10) {
+          return compute(_parseLeadsInIsolate, leadsData);
+        }
+        return _parseLeadsInIsolate(leadsData);
       }
 
       // Handle paginated response with 'leads' key (API format)
       if (leadsData is Map) {
         final leads = leadsData['leads'] ?? leadsData['items'] ?? [];
         if (leads is List) {
-          return leads
-              .map((e) => LeadModel.fromJson(e as Map<String, dynamic>))
-              .toList();
+          // Offload to isolate if list is large (>10 items) to prevent UI jank
+          if (leads.length > 10) {
+            return compute(_parseLeadsInIsolate, leads);
+          }
+          return _parseLeadsInIsolate(leads);
         }
       }
 
@@ -368,35 +378,11 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
 
       final leadsData = data['data'] ?? [];
       if (leadsData is List) {
-        return leadsData
-            .map((e) => LeadModel.fromJson(e as Map<String, dynamic>))
-            .toList();
-      }
-
-      return [];
-    } on ServerException {
-      rethrow;
-    } catch (e) {
-      throw ServerException(message: e.toString());
-    }
-  }
-
-  @override
-  Future<List<Map<String, dynamic>>> getLeadTimeline(int leadId) async {
-    try {
-      final response = await apiClient.get(ApiConstants.leadTimeline(leadId));
-      final data = response.data as Map<String, dynamic>;
-
-      if (data['success'] != true) {
-        throw ServerException(
-          message: data['message'] ?? 'Failed to get lead timeline',
-          statusCode: response.statusCode,
-        );
-      }
-
-      final timelineData = data['data'] ?? [];
-      if (timelineData is List) {
-        return timelineData.cast<Map<String, dynamic>>();
+        // Offload to isolate if list is large (>10 items) to prevent UI jank
+        if (leadsData.length > 10) {
+          return compute(_parseLeadsInIsolate, leadsData);
+        }
+        return _parseLeadsInIsolate(leadsData);
       }
 
       return [];

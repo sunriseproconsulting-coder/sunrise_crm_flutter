@@ -157,7 +157,6 @@ class ApiConstants {
 
   // Lead endpoints
   static String leadDetail(int id) => '/leads/$id';
-  static String leadTimeline(int id) => '/leads/$id/timeline';
   static String leadAssign(int id) => '/leads/$id/assign';
   static String leadFavourite(int id) => '/leads/$id/favourite';
 

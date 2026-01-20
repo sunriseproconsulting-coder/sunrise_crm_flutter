@@ -1,13 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import '../../../../core/constants/app_colors.dart';
-import '../../../../core/widgets/feedback_animations.dart';
 import '../../domain/entities/lead.dart';
 
 class LeadCard extends StatefulWidget {
+  // Cache expensive color calculations to avoid allocations every build
+  static final _cardShadow = Colors.black.withValues(alpha: 0.08);
+  // Status colors aligned with LeadStatus.values from API
+  static final _statusColors = <String, ({Color bg, Color text})>{
+    'new': (bg: AppColors.info.withValues(alpha: 0.1), text: AppColors.info),
+    'contacted': (bg: AppColors.primary.withValues(alpha: 0.1), text: AppColors.primary),
+    'interested': (bg: Colors.teal.withValues(alpha: 0.1), text: Colors.teal),
+    'site_visit_planned': (bg: Colors.purple.withValues(alpha: 0.1), text: Colors.purple),
+    'site_visit_done': (bg: Colors.deepPurple.withValues(alpha: 0.1), text: Colors.deepPurple),
+    'negotiation': (bg: AppColors.warning.withValues(alpha: 0.1), text: AppColors.warning),
+    'converted': (bg: AppColors.success.withValues(alpha: 0.1), text: AppColors.success),
+    'lost': (bg: AppColors.error.withValues(alpha: 0.1), text: AppColors.error),
+  };
+  static final _defaultStatusColor = (bg: Colors.grey.withValues(alpha: 0.1), text: Colors.grey);
+
   final Lead lead;
   final VoidCallback? onTap;
   final VoidCallback? onFavoriteToggle;
@@ -85,226 +98,169 @@ class _LeadCardState extends State<LeadCard> {
         priorityColor = null;
     }
 
-    final cardContent = Card(
-      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-      elevation: isDark ? 1 : 0.5,
-      shadowColor: Colors.black.withOpacity(0.08),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(
-          color: isDark ? Colors.white38 : Colors.grey.shade400,
-          width: 1.0,
+    // Direct card with action buttons (no swipe for better performance)
+    return RepaintBoundary(
+      child: Card(
+        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        elevation: isDark ? 1 : 0.5,
+        shadowColor: LeadCard._cardShadow,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(
+            color: isDark ? Colors.white38 : Colors.grey.shade400,
+            width: 1.0,
+          ),
         ),
-      ),
-      child: InkWell(
-        onTap: _handleTap,
-        onLongPress: _showContextMenu,
-        borderRadius: BorderRadius.circular(10),
-        child: Row(
-          children: [
-            // Vertical priority indicator bar
-            if (priorityColor != null)
-              Container(
-                width: 6,
-                height: 72,
-                decoration: BoxDecoration(
-                  color: priorityColor,
-                  borderRadius: const BorderRadius.only(
-                    topLeft: Radius.circular(10),
-                    bottomLeft: Radius.circular(10),
+        child: InkWell(
+          onTap: _handleTap,
+          onLongPress: _showContextMenu,
+          borderRadius: BorderRadius.circular(10),
+          child: Row(
+            children: [
+              // Vertical priority indicator bar
+              if (priorityColor != null)
+                Container(
+                  width: 6,
+                  height: 80,
+                  decoration: BoxDecoration(
+                    color: priorityColor,
+                    borderRadius: const BorderRadius.only(
+                      topLeft: Radius.circular(10),
+                      bottomLeft: Radius.circular(10),
+                    ),
+                  ),
+                ),
+              // Card content
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Top row: Name + Favorite star
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              widget.lead.name,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 18,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          // Favorite star button (simple icon, no animation for perf)
+                          GestureDetector(
+                            onTap: _handleFavoriteToggle,
+                            child: Icon(
+                              widget.lead.isFavorite
+                                  ? Icons.star_rounded
+                                  : Icons.star_outline_rounded,
+                              color: widget.lead.isFavorite
+                                  ? Colors.amber
+                                  : Colors.grey,
+                              size: 22,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      // Status + Requirements + Assigned To row
+                      Row(
+                        children: [
+                          _buildStatusChip(context),
+                          if (widget.lead.requirements != null &&
+                              widget.lead.requirements!.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            Icon(Icons.description,
+                                size: 14,
+                                color: theme.colorScheme.onSurfaceVariant),
+                            const SizedBox(width: 3),
+                            Flexible(
+                              child: Text(
+                                widget.lead.requirements!,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                  fontSize: 13,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                          if (widget.lead.assignedToName != null) ...[
+                            const SizedBox(width: 8),
+                            Icon(Icons.person_outline,
+                                size: 14,
+                                color: theme.colorScheme.onSurfaceVariant),
+                            const SizedBox(width: 3),
+                            Flexible(
+                              child: Text(
+                                widget.lead.assignedToName!,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                  fontSize: 13,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
                   ),
                 ),
               ),
-            // Card content
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+              // Direct action buttons (Call & WhatsApp)
+              Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    // Top row: Name + Favorite star
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            widget.lead.name,
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 18,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        // Animated favorite button
-                        FavoriteAnimation(
-                          isFavorite: widget.lead.isFavorite,
-                          onTap: _handleFavoriteToggle,
-                          size: 22,
-                        ),
-                      ],
+                    // Call button
+                    IconButton(
+                      onPressed: () {
+                        HapticFeedback.lightImpact();
+                        widget.onCall?.call();
+                      },
+                      icon: const Icon(Icons.phone_rounded),
+                      color: AppColors.info,
+                      iconSize: 22,
+                      padding: const EdgeInsets.all(8),
+                      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                     ),
-                    const SizedBox(height: 4),
-                    // Status + Requirements + Assigned To row
-                    Row(
-                      children: [
-                        _buildStatusChip(context),
-                        if (widget.lead.requirements != null &&
-                            widget.lead.requirements!.isNotEmpty) ...[
-                          const SizedBox(width: 8),
-                          Icon(Icons.description,
-                              size: 14,
-                              color: theme.colorScheme.onSurfaceVariant),
-                          const SizedBox(width: 3),
-                          Flexible(
-                            child: Text(
-                              widget.lead.requirements!,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                                fontSize: 13,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                        if (widget.lead.assignedToName != null) ...[
-                          const SizedBox(width: 8),
-                          Icon(Icons.person_outline,
-                              size: 14,
-                              color: theme.colorScheme.onSurfaceVariant),
-                          const SizedBox(width: 3),
-                          Flexible(
-                            child: Text(
-                              widget.lead.assignedToName!,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                                fontSize: 13,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ],
+                    // WhatsApp button
+                    IconButton(
+                      onPressed: () {
+                        HapticFeedback.lightImpact();
+                        widget.onWhatsApp?.call();
+                      },
+                      icon: const FaIcon(FontAwesomeIcons.whatsapp),
+                      color: const Color(0xFF25D366),
+                      iconSize: 20,
+                      padding: const EdgeInsets.all(8),
+                      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                     ),
                   ],
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
-    );
-
-    // Wrap with RepaintBoundary for performance (isolates repaints)
-    // Then Slidable for swipe actions
-    return RepaintBoundary(
-      child: Slidable(
-      key: ValueKey(widget.lead.id),
-      // Left swipe - quick actions
-      endActionPane: ActionPane(
-        motion: const BehindMotion(),
-        extentRatio: 0.6,
-        children: [
-          SlidableAction(
-            onPressed: (_) {
-              HapticFeedback.lightImpact();
-              widget.onCall?.call();
-            },
-            backgroundColor: AppColors.info,
-            foregroundColor: Colors.white,
-            icon: Icons.phone_rounded,
-            label: 'Call',
-            borderRadius: BorderRadius.circular(8),
-          ),
-          SlidableAction(
-            onPressed: (_) {
-              HapticFeedback.lightImpact();
-              widget.onWhatsApp?.call();
-            },
-            backgroundColor: const Color(0xFF25D366),
-            foregroundColor: Colors.white,
-            icon: FontAwesomeIcons.whatsapp,
-            label: 'WhatsApp',
-            borderRadius: BorderRadius.circular(8),
-          ),
-          if (widget.onStatusChange != null)
-            SlidableAction(
-              onPressed: (_) {
-                HapticFeedback.lightImpact();
-                widget.onStatusChange?.call();
-              },
-              backgroundColor: AppColors.warning,
-              foregroundColor: Colors.white,
-              icon: Icons.swap_horiz_rounded,
-              label: 'Status',
-              borderRadius: BorderRadius.circular(8),
-            ),
-        ],
-      ),
-      // Right swipe - favorite
-      startActionPane: ActionPane(
-        motion: const BehindMotion(),
-        extentRatio: 0.25,
-        children: [
-          SlidableAction(
-            onPressed: (_) => _handleFavoriteToggle(),
-            backgroundColor:
-                widget.lead.isFavorite ? Colors.grey : Colors.amber,
-            foregroundColor: Colors.white,
-            icon: widget.lead.isFavorite
-                ? Icons.star_outline_rounded
-                : Icons.star_rounded,
-            label: widget.lead.isFavorite ? 'Unfavorite' : 'Favorite',
-            borderRadius: BorderRadius.circular(8),
-          ),
-        ],
-      ),
-        child: cardContent,
       ),
     );
   }
 
   Widget _buildStatusChip(BuildContext context) {
-    Color backgroundColor;
-    Color textColor;
-
-    switch (widget.lead.status.toLowerCase()) {
-      case 'new':
-        backgroundColor = AppColors.info.withOpacity(0.1);
-        textColor = AppColors.info;
-        break;
-      case 'contacted':
-        backgroundColor = AppColors.primary.withOpacity(0.1);
-        textColor = AppColors.primary;
-        break;
-      case 'qualified':
-        backgroundColor = AppColors.success.withOpacity(0.1);
-        textColor = AppColors.success;
-        break;
-      case 'site_visit_done':
-        backgroundColor = Colors.purple.withOpacity(0.1);
-        textColor = Colors.purple;
-        break;
-      case 'negotiation':
-        backgroundColor = AppColors.warning.withOpacity(0.1);
-        textColor = AppColors.warning;
-        break;
-      case 'won':
-      case 'converted':
-        backgroundColor = AppColors.success.withOpacity(0.1);
-        textColor = AppColors.success;
-        break;
-      case 'lost':
-        backgroundColor = AppColors.error.withOpacity(0.1);
-        textColor = AppColors.error;
-        break;
-      default:
-        backgroundColor = Colors.grey.withOpacity(0.1);
-        textColor = Colors.grey;
-    }
+    // Use cached colors to avoid allocations on every build
+    final statusKey = widget.lead.status.toLowerCase();
+    final colors = LeadCard._statusColors[statusKey] ?? LeadCard._defaultStatusColor;
+    final backgroundColor = colors.bg;
+    final textColor = colors.text;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -390,7 +346,7 @@ class _LeadContextMenu extends StatelessWidget {
                   padding:
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   decoration: BoxDecoration(
-                    color: AppColors.primary.withOpacity(0.1),
+                    color: AppColors.primary.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Text(
@@ -540,7 +496,7 @@ class _ContextMenuItem extends StatelessWidget {
                 width: 36,
                 height: 36,
                 decoration: BoxDecoration(
-                  color: color.withOpacity(0.1),
+                  color: color.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Icon(icon, color: color, size: 20),

@@ -80,6 +80,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
                 itemBuilder: (context, index) {
                   final lead = state.favorites[index];
                   return LeadCard(
+                    key: ValueKey('favorite_${lead.id}'),
                     lead: lead,
                     onTap: () => context.push('/leads/${lead.id}'),
                     onFavoriteToggle: () {

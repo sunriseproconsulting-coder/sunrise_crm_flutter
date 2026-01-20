@@ -13,7 +13,6 @@ class LeadCacheService {
 
   // TTL constants in milliseconds
   static const int leadTtlMinutes = 5;
-  static const int timelineTtlMinutes = 5;
   static const int activitiesTtlMinutes = 30; // Activities are immutable, cache longer
   static const int userListTtlMinutes = 30;
   static const int staticDataTtlMinutes = 60 * 24; // 1 day
@@ -21,8 +20,6 @@ class LeadCacheService {
   // Keys
   String _leadKey(int id) => 'lead_$id';
   String _leadTimestampKey(int id) => 'lead_${id}_ts';
-  String _timelineKey(int id) => 'lead_timeline_$id';
-  String _timelineTimestampKey(int id) => 'lead_timeline_${id}_ts';
   String _activitiesKey(int id) => 'activities_lead_$id';
   String _activitiesTimestampKey(int id) => 'activities_lead_${id}_ts';
   static const String _userListKey = 'users_list';
@@ -69,40 +66,6 @@ class LeadCacheService {
   Future<void> invalidateLeadCache(int leadId) async {
     await _prefs.remove(_leadKey(leadId));
     await _prefs.remove(_leadTimestampKey(leadId));
-    await _prefs.remove(_timelineKey(leadId));
-    await _prefs.remove(_timelineTimestampKey(leadId));
-  }
-
-  // ===== Timeline Caching =====
-
-  /// Cache timeline activities
-  Future<void> cacheTimeline(int leadId, List<Map<String, dynamic>> activities) async {
-    await _prefs.setString(_timelineKey(leadId), jsonEncode(activities));
-    await _prefs.setInt(
-        _timelineTimestampKey(leadId), DateTime.now().millisecondsSinceEpoch);
-  }
-
-  /// Get cached timeline (returns null if expired or not found)
-  List<Map<String, dynamic>>? getCachedTimeline(int leadId) {
-    final json = _prefs.getString(_timelineKey(leadId));
-    final timestamp = _prefs.getInt(_timelineTimestampKey(leadId));
-
-    if (json == null || _isExpired(timestamp, timelineTtlMinutes)) {
-      return null;
-    }
-
-    try {
-      final decoded = jsonDecode(json) as List;
-      return decoded.cast<Map<String, dynamic>>();
-    } catch (e) {
-      return null;
-    }
-  }
-
-  /// Clear timeline when lead is marked as "Lost"
-  Future<void> clearTimelineForLostLead(int leadId) async {
-    await _prefs.remove(_timelineKey(leadId));
-    await _prefs.remove(_timelineTimestampKey(leadId));
   }
 
   // ===== Activity Caching =====
@@ -211,7 +174,6 @@ class LeadCacheService {
     final keys = _prefs.getKeys();
     for (final key in keys) {
       if (key.startsWith('lead_') ||
-          key.startsWith('lead_timeline_') ||
           key.startsWith('activities_lead_')) {
         await _prefs.remove(key);
       }

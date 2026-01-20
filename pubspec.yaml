@@ -82,7 +82,6 @@ dependencies:
   crypto: ^3.0.3
   uuid: ^4.5.1
   pull_to_refresh: ^2.0.0
-  flutter_slidable: ^3.1.1
   badges: ^3.1.2
   timeago: ^3.7.0
   intl: ^0.20.2

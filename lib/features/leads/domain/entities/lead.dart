@@ -42,28 +42,9 @@ class Lead extends Equatable {
     this.customFields,
   });
 
-  /// Get display status
+  /// Get display status - aligned with LeadStatus.displayNames
   String get displayStatus {
-    switch (status.toLowerCase()) {
-      case 'new':
-        return 'New';
-      case 'contacted':
-        return 'Contacted';
-      case 'qualified':
-        return 'Qualified';
-      case 'proposal':
-        return 'Proposal';
-      case 'negotiation':
-        return 'Negotiation';
-      case 'won':
-        return 'Won';
-      case 'lost':
-        return 'Lost';
-      case 'followup':
-        return 'Follow Up';
-      default:
-        return status;
-    }
+    return LeadStatus.displayNames[status.toLowerCase()] ?? status;
   }
 
   /// Get priority level (1-3)
@@ -315,12 +296,51 @@ class LeadStatus {
     'new': 'New',
     'contacted': 'Contacted',
     'interested': 'Interested',
-    'site_visit_planned': 'Site Visit Planned',
-    'site_visit_done': 'Site Visit Done',
+    'site_visit_planned': 'Visit Planned',
+    'site_visit_done': 'Visit Done',
     'negotiation': 'Negotiation',
     'converted': 'Converted',
     'lost': 'Lost',
   };
+
+  /// Status colors for UI - cached static values
+  static const Map<String, int> colorCodes = {
+    'new': 0xFF3B82F6,        // Blue
+    'contacted': 0xFFF97316,  // Orange (primary)
+    'interested': 0xFF14B8A6, // Teal
+    'site_visit_planned': 0xFF8B5CF6, // Purple
+    'site_visit_done': 0xFF7C3AED,    // Deep Purple
+    'negotiation': 0xFFEAB308, // Yellow/Warning
+    'converted': 0xFF22C55E,   // Green/Success
+    'lost': 0xFFEF4444,        // Red/Error
+  };
+
+  /// Status background colors (lighter) for UI - cached static values
+  static const Map<String, int> bgColorCodes = {
+    'new': 0x1A3B82F6,        // Blue 10%
+    'contacted': 0x1AF97316,  // Orange 10%
+    'interested': 0x1A14B8A6, // Teal 10%
+    'site_visit_planned': 0x1A8B5CF6, // Purple 10%
+    'site_visit_done': 0x1A7C3AED,    // Deep Purple 10%
+    'negotiation': 0x1AEAB308, // Yellow 10%
+    'converted': 0x1A22C55E,   // Green 10%
+    'lost': 0x1AEF4444,        // Red 10%
+  };
+
+  /// Get display name for status
+  static String getDisplayName(String status) {
+    return displayNames[status.toLowerCase()] ?? status;
+  }
+
+  /// Get color code for status
+  static int getColorCode(String status) {
+    return colorCodes[status.toLowerCase()] ?? 0xFF9CA3AF; // Grey default
+  }
+
+  /// Get background color code for status
+  static int getBgColorCode(String status) {
+    return bgColorCodes[status.toLowerCase()] ?? 0x1A9CA3AF; // Grey 10% default
+  }
 }
 
 /// Lead priority options
